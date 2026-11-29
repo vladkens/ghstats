@@ -396,11 +396,6 @@ async fn total_points(state: &Arc<AppState>, repos: &[RepoTotals]) -> Res<Vec<Po
   Ok(points)
 }
 
-fn forks_gain(repo: &RepoTotals, per: &RepoPeriod) -> i64 {
-  let forks = i64::from(repo.forks);
-  forks - per.forks_start.unwrap_or(forks)
-}
-
 fn top_rows(card: Card, repos: &[CardRepo], period: Period) -> Vec<Row> {
   let tracked = matches!(period, Period::Tracked);
   let mut rows: Vec<Row> = repos
@@ -408,7 +403,7 @@ fn top_rows(card: Card, repos: &[CardRepo], period: Period) -> Vec<Row> {
     .map(|(repo, per)| {
       let (value, delta) = match card {
         Card::Stars => (i64::from(repo.stars), per.stars_gain()),
-        Card::Forks => (i64::from(repo.forks), Some(forks_gain(repo, per))),
+        Card::Forks => (i64::from(repo.forks), Some(per.forks_gain(i64::from(repo.forks)))),
         Card::Clones => (per.clones, None),
         _ => (per.views, None),
       };
@@ -704,7 +699,7 @@ fn totals_card(repos: &[CardRepo], opts: &CardOpts) -> Markup {
 
   let cols = [
     ("Stars", sum(|x| x.0.stars.into()), stars),
-    ("Forks", sum(|x| x.0.forks.into()), delta(sum(|x| forks_gain(&x.0, &x.1)))),
+    ("Forks", sum(|x| x.0.forks.into()), delta(sum(|x| x.1.forks_gain(x.0.forks.into())))),
     ("Views", sum(|x| x.0.views_count.into()), delta(sum(|x| x.1.views))),
     ("Clones", sum(|x| x.0.clones_count.into()), delta(sum(|x| x.1.clones))),
     ("Repos", repos.len() as i64, None),

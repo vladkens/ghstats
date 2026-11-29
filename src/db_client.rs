@@ -280,6 +280,11 @@ impl RepoPeriod {
   pub fn stars_gain(&self) -> Option<i64> {
     (self.stars_synced || self.stars_start > 0).then_some(self.stars - self.stars_start)
   }
+
+  /// From the current `forks`; a repo with no row before the period counts from its first row
+  pub fn forks_gain(&self, forks: i64) -> i64 {
+    forks - self.forks_start.unwrap_or(forks)
+  }
 }
 
 /// `None` is a day without a row; in the backfill a missing row is a day without traffic
