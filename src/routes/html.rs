@@ -1411,6 +1411,8 @@ fn index_summary(rows: &[IndexRow], p: Period, today: NaiveDate, oob: bool) -> M
     mix.push(plural(templates, "template", "templates"));
   }
 
+  mix.push(plural(sum(|x| x.repo.issues as i64) as usize, "open issue", "open issues"));
+
   let gains: Vec<i64> = rows.iter().filter_map(|x| x.per.stars_gain()).collect();
   let gain = (!gains.is_empty()).then(|| gains.iter().sum());
 
@@ -1421,11 +1423,10 @@ fn index_summary(rows: &[IndexRow], p: Period, today: NaiveDate, oob: bool) -> M
     change_line(p, change.map(|x| x.short()))
   };
 
-  let issues = plural(sum(|x| x.repo.issues as i64) as usize, "open issue", "open issues");
   let cells = [
     ("Repos", rows.len() as i64, html!((mix.join(" · ")))),
     ("Stars", sum(|x| x.per.stars), change_line(p, stars_line(gain))),
-    ("Forks", sum(|x| x.repo.forks as i64), html!((issues))),
+    ("Forks", sum(|x| x.repo.forks as i64), html!()),
     ("Views", sum(|x| x.per.views), change(sum(|x| x.per.cmp_views), sum(|x| x.per.prev_views))),
     (
       "Clones",
@@ -2446,6 +2447,7 @@ mod tests {
       is_template: true,
       description: Some("starter kit".into()),
       language: Some("Rust".into()),
+      open_issues_count: 3,
       ..test_repo(50)
     };
     for repo in [test_repo(5), private, template] {
@@ -2468,20 +2470,26 @@ mod tests {
     assert!(!page.contains(">Public<"), "public is the unlabelled default");
     assert_eq!(page.matches("class=\"badges\"").count(), 2, "no wrapper without badges");
     assert!(page.contains("<span class=\"desc\" title=\"starter kit\">starter kit</span>"));
-    assert!(page.contains("<div class=\"sub\">1 private · 1 template</div>"));
+    assert!(page.contains("<div class=\"sub\">1 private · 1 template · 3 open issues</div>"));
+    assert!(page.contains("<h2>Forks</h2><div class=\"value\">0</div><div class=\"sub\"></div>"));
     assert!(page.contains("<h2>Stars</h2><div class=\"value\">85</div>"));
 
     let frag = get(&state, "/?q=private", Some("repos_table")).await.unwrap().into_string();
     assert!(
       frag.contains("id=\"summary\" class=\"summary\" aria-label=\"Totals\" hx-swap-oob=\"true\"")
     );
-    assert!(frag.contains("<div class=\"sub\">1 private</div>"), "follows the search");
+    assert!(
+      frag.contains("<div class=\"sub\">1 private · 0 open issues</div>"),
+      "follows the search"
+    );
 
     let frag = get(&state, "/?q=template", Some("repos_table")).await.unwrap().into_string();
-    assert!(frag.contains("<div class=\"sub\">1 template</div>"));
+    assert!(frag.contains("<div class=\"sub\">1 template · 3 open issues</div>"));
 
     let frag = get(&state, "/?q=o/r", Some("repos_table")).await.unwrap().into_string();
-    assert!(frag.contains("<h2>Repos</h2><div class=\"value\">1</div><div class=\"sub\"></div>"));
+    assert!(frag.contains(
+      "<h2>Repos</h2><div class=\"value\">1</div><div class=\"sub\">0 open issues</div>"
+    ));
 
     let page = get(&state, "/o/private", None).await.unwrap().into_string();
     assert!(page.contains("<span class=\"badges\"><span class=\"badge\">Private</span></span>"));
