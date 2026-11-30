@@ -1,3 +1,18 @@
+## v0.12.1 – 2026-11-30
+
+### Fixes
+
+- Fixed the home page table changing its column widths between periods: the Downloads column now stays, with "—" while download history is too short for the period (#50)
+
+### Improvements
+
+- Updated the home page totals strip to match the table: views and clones show the change against the previous period, stars and forks the gain in the period, and open issues moved under the repo count (#50)
+- Added the gain in the period under each repo's forks on the home page, as for stars (#50)
+
+**Full Changelog**: https://github.com/vladkens/ghstats/compare/v0.12.0...v0.12.1
+
+---
+
 ## v0.12.0 – 2026-11-06
 
 ### Features
