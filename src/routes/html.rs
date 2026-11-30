@@ -1308,15 +1308,7 @@ fn index_cols(downloads: bool) -> Vec<IndexCol> {
     ),
   };
 
-  let stars: IndexCell = |x, p| {
-    let gain = match x.per.stars_gain() {
-      None => Err("No star history before this period"),
-      Some(0) => Err("No change in this period"),
-      Some(x) => Ok(html!(small class="muted" { (signed(x)) })),
-    };
-
-    two_lines(x.per.stars, p, gain)
-  };
+  let stars: IndexCell = |x, p| two_lines(x.per.stars, p, stars_line(x.per.stars_gain()));
 
   let cols = vec![
     IndexCol { name: "Name", sort: Some(RepoSort::Name), per: false, class: "c-name", cell: name },
@@ -1353,7 +1345,7 @@ fn index_cols(downloads: bool) -> Vec<IndexCol> {
       sort: Some(RepoSort::Forks),
       per: false,
       class: "c-forks opt",
-      cell: |x, _| html!((num(x.repo.forks as i64))),
+      cell: |x, p| two_lines(x.repo.forks as i64, p, gain_line(forks_gain(x))),
     },
     IndexCol {
       name: "Issues",
@@ -1374,9 +1366,9 @@ fn index_cols(downloads: bool) -> Vec<IndexCol> {
   cols.into_iter().filter(|x| downloads || !x.class.starts_with("c-dl")).collect()
 }
 
-fn two_lines(value: i64, p: Period, second: Result<Markup, &str>) -> Markup {
+/// The line under a number: its change, or "—" with the reason; none for all time
+fn change_line(p: Period, second: Result<Markup, &str>) -> Markup {
   html!(
-    span class="v" { (num(value)) }
     @if p.days().is_some() {
       @match second {
         Ok(x) => (x),
@@ -1386,13 +1378,37 @@ fn two_lines(value: i64, p: Period, second: Result<Markup, &str>) -> Markup {
   )
 }
 
+fn two_lines(value: i64, p: Period, second: Result<Markup, &str>) -> Markup {
+  html!(span class="v" { (num(value)) } (change_line(p, second)))
+}
+
+const GAIN_TIP: &str = "Change in this period; the number above is all time";
+
+/// The change of an all-time count, not a comparison like the traffic's percent
+fn gain_line(gain: i64) -> Result<Markup, &'static str> {
+  match gain {
+    0 => Err("No change in this period"),
+    x => Ok(html!(small class="muted" title=(GAIN_TIP) { (signed(x)) })),
+  }
+}
+
+fn stars_line(gain: Option<i64>) -> Result<Markup, &'static str> {
+  gain.ok_or("No star history before this period").and_then(gain_line)
+}
+
+fn forks_gain(x: &IndexRow) -> i64 {
+  x.per.forks_gain(x.repo.forks as i64)
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
   format!("{} {}", num(n as i64), if n == 1 { one } else { many })
 }
 
-/// Totals of the listed repos; swapped out of band with the table so it follows the filters
-fn index_summary(rows: &[IndexRow], p: Period, oob: bool) -> Markup {
+/// Totals of the listed repos with the table's lines and period marks, the period is the picker's;
+/// swapped out of band with the table so it follows the filters
+fn index_summary(rows: &[IndexRow], p: Period, today: NaiveDate, tip: &str, oob: bool) -> Markup {
   let sum = |f: fn(&IndexRow) -> i64| rows.iter().map(f).sum::<i64>();
+  let max = |f: fn(&IndexRow) -> i64| rows.iter().map(f).max().unwrap_or(0);
   let private = rows.iter().filter(|x| x.repo.private).count();
   let templates = rows.iter().filter(|x| x.repo.is_template).count();
 
@@ -1405,29 +1421,42 @@ fn index_summary(rows: &[IndexRow], p: Period, oob: bool) -> Markup {
     mix.push(plural(templates, "template", "templates"));
   }
 
+  mix.push(plural(sum(|x| x.repo.issues as i64) as usize, "open issue", "open issues"));
+
   let gains: Vec<i64> = rows.iter().filter_map(|x| x.per.stars_gain()).collect();
-  let stars_sub = match (p.days(), gains.is_empty()) {
-    (Some(_), false) => format!("{} in {}", signed(gains.iter().sum()), p.label()),
-    _ => "all time".to_string(),
+  let gain = (!gains.is_empty()).then(|| gains.iter().sum());
+
+  // the listed repos as one: a repo whose traffic starts later adds zeros, not days
+  let (cmp_days, prev_days) = (max(|x| x.per.cmp_days), max(|x| x.per.prev_days));
+  let change = |cur, prev| {
+    let change = Change::compare(cur, cmp_days, prev, prev_days, p, today);
+    change_line(p, change.map(|x| x.short()))
   };
 
+  // as in the table: a period mark on the numbers of the period, the others are all time
   let cells = [
-    ("Repos", rows.len() as i64, mix.join(" · ")),
-    ("Stars", sum(|x| x.per.stars), stars_sub),
+    ("Repos", false, rows.len() as i64, html!((mix.join(" · ")))),
+    ("Stars", false, sum(|x| x.per.stars), change_line(p, stars_line(gain))),
+    ("Forks", false, sum(|x| x.repo.forks as i64), change_line(p, gain_line(sum(forks_gain)))),
     (
-      "Forks",
-      sum(|x| x.repo.forks as i64),
-      plural(sum(|x| x.repo.issues as i64) as usize, "open issue", "open issues"),
+      "Views",
+      true,
+      sum(|x| x.per.views),
+      change(sum(|x| x.per.cmp_views), sum(|x| x.per.prev_views)),
     ),
-    ("Views", sum(|x| x.per.views), p.title()),
-    ("Clones", sum(|x| x.per.clones), p.title()),
+    (
+      "Clones",
+      true,
+      sum(|x| x.per.clones),
+      change(sum(|x| x.per.cmp_clones), sum(|x| x.per.prev_clones)),
+    ),
   ];
 
   html!(
     section id="summary" class="summary" aria-label="Totals" hx-swap-oob=[oob.then_some("true")] {
-      @for (label, value, sub) in &cells {
+      @for (label, per, value, sub) in &cells {
         div class="sum" {
-          h2 { (label) }
+          h2 { (label) @if *per { " " (period_mark(tip)) } }
           div class="value" { (num(*value)) }
           div class="sub" { (sub) }
         }
@@ -1558,12 +1587,12 @@ pub async fn index(
       IndexRow { repo: x, per, today, dl: dls.remove(&x.id) }
     })
     .collect();
-  // only when some repo has a real number for the period, not just "—" while history is short
+  // the same columns for every period: "—" while download history is short for it
+  let cols = index_cols(rows.iter().any(|x| x.dl.is_some()));
   let has_dl = rows.iter().any(|x| x.dl.as_ref().is_some_and(|x| x.value.is_ok()));
-  let cols = index_cols(has_dl);
 
   let req_sort = qs.sort.unwrap_or(state.default_sort);
-  // a downloads sort without the column shows the default order; the URL keeps it for other periods
+  // a downloads sort with no numbers shows the default order; the URL keeps it for other periods
   let (sort, dir) = match (req_sort, has_dl) {
     (RepoSort::Downloads, false) => (RepoSort::default(), Direction::Desc),
     x => (x.0, qs.direction),
@@ -1643,12 +1672,18 @@ pub async fn index(
 
   if let Some("repos_table") = get_hx_target(&headers) {
     let nav = period_nav(p, true, "#repos_table", period_url);
-    return Ok(html!((table_html)(filter_inputs(true))(nav)(index_summary(&rows, p, true))));
+    return Ok(html!((table_html)(filter_inputs(true))(nav)(index_summary(
+      &rows,
+      p,
+      today,
+      &period_tip,
+      true
+    ))));
   }
 
   let include = "#filter_sort, #filter_direction, #filter_period";
   let html = html!(
-    (index_summary(&rows, p, false))
+    (index_summary(&rows, p, today, &period_tip, false))
 
     div class="toolbar" {
       (filter_inputs(false))
@@ -2279,9 +2314,11 @@ mod tests {
     assert!(
       frag.contains("id=\"filter_period\" name=\"period\" value=\"7d\" hx-swap-oob=\"true\"")
     );
-    assert!(frag.contains("<span class=\"v\">0</span><small class=\"muted\">−20</small>"));
+    let gain =
+      format!("<span class=\"v\">0</span><small class=\"muted\" title=\"{GAIN_TIP}\">−20</small>");
+    assert!(frag.contains(&gain));
     let dash = "title=\"Not enough days collected to compare with the previous period\">—</small>";
-    assert_eq!(frag.matches(dash).count(), 2, "views and clones");
+    assert_eq!(frag.matches(dash).count(), 4, "views and clones, in the table and the summary");
 
     let frag = get(&state, "/?period=all", Some("repos_table")).await.unwrap().into_string();
     assert!(!frag.contains("<small"), "no second line at all time");
@@ -2435,6 +2472,7 @@ mod tests {
       is_template: true,
       description: Some("starter kit".into()),
       language: Some("Rust".into()),
+      open_issues_count: 3,
       ..test_repo(50)
     };
     for repo in [test_repo(5), private, template] {
@@ -2457,26 +2495,83 @@ mod tests {
     assert!(!page.contains(">Public<"), "public is the unlabelled default");
     assert_eq!(page.matches("class=\"badges\"").count(), 2, "no wrapper without badges");
     assert!(page.contains("<span class=\"desc\" title=\"starter kit\">starter kit</span>"));
-    assert!(page.contains("<div class=\"sub\">1 private · 1 template</div>"));
+    assert!(page.contains("<div class=\"sub\">1 private · 1 template · 3 open issues</div>"));
+    assert!(page.contains("<h2>Forks</h2><div class=\"value\">0</div>"));
     assert!(page.contains("<h2>Stars</h2><div class=\"value\">85</div>"));
 
     let frag = get(&state, "/?q=private", Some("repos_table")).await.unwrap().into_string();
     assert!(
       frag.contains("id=\"summary\" class=\"summary\" aria-label=\"Totals\" hx-swap-oob=\"true\"")
     );
-    assert!(frag.contains("<div class=\"sub\">1 private</div>"), "follows the search");
+    assert!(
+      frag.contains("<div class=\"sub\">1 private · 0 open issues</div>"),
+      "follows the search"
+    );
 
     let frag = get(&state, "/?q=template", Some("repos_table")).await.unwrap().into_string();
-    assert!(frag.contains("<div class=\"sub\">1 template</div>"));
+    assert!(frag.contains("<div class=\"sub\">1 template · 3 open issues</div>"));
 
     let frag = get(&state, "/?q=o/r", Some("repos_table")).await.unwrap().into_string();
-    assert!(frag.contains("<h2>Repos</h2><div class=\"value\">1</div><div class=\"sub\"></div>"));
+    assert!(frag.contains(
+      "<h2>Repos</h2><div class=\"value\">1</div><div class=\"sub\">0 open issues</div>"
+    ));
 
     let page = get(&state, "/o/private", None).await.unwrap().into_string();
     assert!(page.contains("<span class=\"badges\"><span class=\"badge\">Private</span></span>"));
 
     let page = get(&state, "/o/r", None).await.unwrap().into_string();
     assert!(!page.contains("class=\"badges\"") && !page.contains(">Public<"));
+  }
+
+  #[tokio::test]
+  async fn index_summary_has_the_table_lines() {
+    let db = DbClient::new(&db_path("summary")).await.unwrap();
+    let other = |stars| Repo { id: 2, full_name: "o/b".into(), ..test_repo(stars) };
+    db.insert_repo(&test_repo(5)).await.unwrap();
+    db.insert_repo(&other(5)).await.unwrap();
+
+    // o/r doubles its views: 10 a day in the previous 7d window, 20 in the compared one
+    let days: Vec<_> = (0..=20).map(|x| (ago(x), if x >= 9 { 10 } else { 20 })).collect();
+    db.insert_views(&test_repo(5), &views(&days)).await.unwrap();
+    db.insert_stats(&test_repo(5), &format!("{}T00:00:00Z", ago(0)), &[]).await.unwrap();
+
+    // o/b starts 4 days ago: too new to compare alone, its views still count in the total
+    let days: Vec<_> = (0..=4).map(|x| (ago(x), 7)).collect();
+    db.insert_views(&other(5), &views(&days)).await.unwrap();
+    let forks = |stars, forks_count| Repo { forks_count, ..other(stars) };
+    db.insert_stats(&forks(3, 2), &format!("{}T00:00:00Z", ago(10)), &[]).await.unwrap();
+    db.insert_stats(&forks(5, 5), &format!("{}T00:00:00Z", ago(0)), &[]).await.unwrap();
+
+    let state = Arc::new(AppState::for_test(db, ""));
+    let page = get(&state, "/?period=7d", None).await.unwrap().into_string();
+    let at = page.find("id=\"summary\"").unwrap();
+    let summary = &page[at..at + page[at..].find("</section>").unwrap()];
+
+    // 140 + 3 × 7 over 7 days vs 70 over 7 days
+    let views = "<h2>Views <span class=\"per\" role=\"img\" aria-label=\"Last 7 days: ";
+    assert!(summary.contains(views), "{summary}");
+    let views = "</h2><div class=\"value\">175</div><div class=\"sub\">\
+      <small class=\"delta up\" title=\"161 over 7 days";
+    assert!(summary.contains(views));
+    assert!(summary.contains(">+130%</small>"));
+    assert!(page.contains(">+100%</small>"), "o/r alone in the table");
+    let gain = |x: &str| format!("<small class=\"muted\" title=\"{GAIN_TIP}\">{x}</small>");
+    let stars =
+      format!("<h2>Stars</h2><div class=\"value\">10</div><div class=\"sub\">{}", gain("+2"));
+    assert!(summary.contains(&stars), "the gains of the repos that have one, no period mark");
+    let forks =
+      format!("<h2>Forks</h2><div class=\"value\">5</div><div class=\"sub\">{}", gain("+3"));
+    assert!(summary.contains(&forks), "from the last row before the period");
+    assert!(
+      page.contains(&format!("<span class=\"v\">5</span>{}", gain("+3"))),
+      "o/b in the table"
+    );
+    assert!(!summary.contains(" in 7d"), "the picker has the period");
+
+    let frag = get(&state, "/?period=all", Some("repos_table")).await.unwrap().into_string();
+    assert!(frag.contains("</h2><div class=\"value\">335</div><div class=\"sub\"></div>"), "views");
+    assert!(frag.contains("<h2>Stars</h2><div class=\"value\">10</div><div class=\"sub\"></div>"));
+    assert!(frag.contains("<h2>Forks</h2><div class=\"value\">5</div><div class=\"sub\"></div>"));
   }
 
   #[tokio::test]
@@ -2542,12 +2637,13 @@ mod tests {
       "sortable"
     );
 
-    // only o/b visible: no real 7d number yet, so no column; at All its total, sortable
+    // only o/b visible: no real 7d number yet, so "—" and the default order; at All its total
     let db = DbClient::new(&path).await.unwrap();
     let state = Arc::new(AppState::for_test(db, "o/b"));
     let url = "/?period=7d&sort=downloads&direction=asc";
     let frag = get(&state, url, Some("repos_table")).await.unwrap().into_string();
-    assert!(!frag.contains("Downloads"));
+    assert!(frag.contains("<col class=\"c-dl opt2\">"), "the columns don't change with the period");
+    assert!(frag.contains(&format!("<span class=\"v muted\" title=\"{tip}\">—</span>")));
     assert!(frag.contains(
       "aria-sort=\"descending\"><button type=\"button\" hx-get=\"/?sort=views_count&amp;direction=asc"
     ));

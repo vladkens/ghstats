@@ -237,6 +237,7 @@ table.data { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sum + .sum { border-left: 1px solid var(--line); }
 .sum .value { font-size: 1.5em; font-weight: 650; color: var(--head); }
 .sum .sub { min-height: 1.5em; font-size: 0.85em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sum .sub small { font-size: 1em; }
 .data.idx th:first-child, .data.idx td:first-child { padding-left: 0; }
 .data.idx th:last-child, .data.idx td:last-child { padding-right: 0; }
 .per { display: inline-block; width: 0.8em; height: 0.8em; vertical-align: -0.05em; color: var(--muted); cursor: help; }
