@@ -427,6 +427,127 @@
     );
   };
 
+  // runs of 3+ missing days break the line and get a band; shorter ones carry it flat
+  const cumulativePoints = (D, ti, ui) => {
+    const start = parse(D.daily.start);
+    const days = D.daily.days;
+    const total = [];
+    const unique = [];
+    const gaps = [];
+    let t = 0;
+    let u = 0;
+    for (let i = 0; i < days.length; i++) {
+      const x = start + i * DAY;
+      const v = days[i];
+      if (!v) {
+        let j = i;
+        while (j + 1 < days.length && !days[j + 1]) j++;
+        if (j - i >= 2) {
+          gaps.push([x - DAY, Math.min(x + (j - i + 1) * DAY, parse(D.today))]);
+          total.push({ x, y: null });
+          unique.push({ x, y: null });
+          i = j;
+          continue;
+        }
+      }
+
+      if (v) {
+        t += v[ti];
+        u += Math.min(v[ui], v[ti]);
+      }
+
+      total.push({ x, y: t });
+      unique.push({ x, y: u });
+    }
+
+    return { total, unique, gaps };
+  };
+
+  const cumulativeChart = (id, D, ti, ui) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    const { total, unique, gaps } = cumulativePoints(D, ti, ui);
+    if (!total.length) return;
+
+    const today = parse(D.today);
+    const min = total[0].x;
+    const max = Math.max(today, min + DAY);
+    const wide = el.parentElement.clientWidth > 600;
+    const from = D.period > 0 ? today - D.period * DAY : null;
+
+    const o = baseOpts();
+    o.scales.x = {
+      ...o.scales.x,
+      type: 'time',
+      adapters: { date: { zone: 'utc' } },
+      min,
+      max,
+      afterBuildTicks: s => {
+        s.ticks = monthTicks(min, max, wide);
+      },
+      ticks: { ...o.scales.x.ticks, autoSkip: false, callback: v => (max - min < 100 * DAY ? fd(v) : fm(v)) },
+    };
+
+    const windows = [];
+    if (from != null && from > min) {
+      const { i0, i1 } = periodRange(D.daily, D.period);
+      const gain = D.daily.days.slice(i0, i1 + 1).reduce((s, v) => s + (v ? v[ti] : 0), 0);
+      const label = `+${n(gain)} in ${D.period === 365 ? '1y' : `${D.period}d`}`;
+      windows.push({ from, to: today, label });
+    }
+
+    o.plugins.bands = { gaps, windows };
+    o.plugins.tooltip.itemSort = (a, b) => b.datasetIndex - a.datasetIndex;
+    o.plugins.tooltip.filter = it => it.raw.y != null;
+    o.plugins.tooltip.callbacks = {
+      title: it => {
+        const r = recent(it[0].raw.x, today);
+        return fdy(it[0].raw.x) + (r ? ` (${r}, partial)` : '');
+      },
+      label: it => ` ${it.dataset.label}: ${n(it.raw.y)}`,
+    };
+
+    const line = (label, data, color, fill, order) => {
+      const last = data.findLastIndex(p => p.y != null);
+      return {
+        label,
+        data,
+        order,
+        parsing: false,
+        spanGaps: false,
+        borderColor: color,
+        borderWidth: 2,
+        tension: 0,
+        fill: 'origin',
+        backgroundColor: fill,
+        pointRadius: ctx => (ctx.dataIndex === last ? 4 : 0),
+        pointHoverRadius: 4,
+        pointBackgroundColor: color,
+        pointBorderColor: css('--card'),
+        pointBorderWidth: 2,
+      };
+    };
+
+    // lighter fills than the bars, so the period label shows through
+    const c = css('--traffic');
+    const tint = css('--traffic-tint');
+    const fade = tint.replace(/([\d.]+)\)$/, (_, a) => `${a * 0.4})`);
+    charts.push(
+      new Chart(el, {
+        type: 'line',
+        data: {
+          datasets: [line('Unique', unique, c, c + '33', 0), line('Total', total, tint, fade, 1)],
+        },
+        options: o,
+        plugins: [bandsPlugin, crosshair],
+      }),
+    );
+
+    const key = el.closest('section')?.querySelector('.gap-key');
+    if (key) key.hidden = !gaps.length;
+  };
+
   let current = null;
 
   const render = () => {
@@ -439,6 +560,8 @@
     if (current.daily.start) {
       trafficChart('chart_views', current, 2, 3);
       trafficChart('chart_clones', current, 0, 1);
+      cumulativeChart('chart_views_cumulative', current, 2, 3);
+      cumulativeChart('chart_clones_cumulative', current, 0, 1);
     }
 
     starsChart('chart_stars', current);
