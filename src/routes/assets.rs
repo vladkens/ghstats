@@ -5,13 +5,7 @@ use axum::response::{IntoResponse, Response};
 // Third-party frontend libs, embedded into the binary so pages don't depend on a CDN.
 // Downloaded with `make vendor`; links carry `?v=<app version>` to bust the cache on upgrade.
 const VENDOR: &[(&str, &str, &[u8])] = &[
-  ("chart.umd.js", "text/javascript", include_bytes!("../../assets/vendor/chart.umd.js")),
-  ("luxon.min.js", "text/javascript", include_bytes!("../../assets/vendor/luxon.min.js")),
-  (
-    "chartjs-adapter-luxon.umd.min.js",
-    "text/javascript",
-    include_bytes!("../../assets/vendor/chartjs-adapter-luxon.umd.min.js"),
-  ),
+  ("swiftplot.js", "text/javascript", include_bytes!("../../assets/vendor/swiftplot.js")),
   ("htmx.min.js", "text/javascript", include_bytes!("../../assets/vendor/htmx.min.js")),
 ];
 
