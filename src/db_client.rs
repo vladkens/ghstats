@@ -201,10 +201,31 @@ fn migrate(db: &Connection) -> Res {
   Ok(())
 }
 
+// https://sqlite.org/tempfiles.html#temporary_file_storage_locations
+fn has_writable_dir(dirs: impl IntoIterator<Item = std::path::PathBuf>) -> bool {
+  let nanos =
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+  let name = format!(".ghstats-{}-{}", std::process::id(), nanos.as_nanos());
+  dirs.into_iter().filter(|x| x.is_dir()).any(|x| {
+    let path = x.join(&name);
+    let ok = std::fs::File::create_new(&path).is_ok();
+    let _ = std::fs::remove_file(&path);
+    ok
+  })
+}
+
 pub async fn get_db(db_path: &str) -> Res<Connection> {
   let db = Connection::open(db_path)?;
-  // a read-only root fs (k8s, systemd) has no temp dir: SQLite fails with "disk I/O error"
-  db.pragma_update(None, "temp_store", "MEMORY")?;
+
+  let envs = ["SQLITE_TMPDIR", "TMPDIR"].into_iter().filter_map(std::env::var_os);
+  let dirs = envs.map(Into::into).chain(["/var/tmp", "/usr/tmp", "/tmp", "."].map(Into::into));
+  if !has_writable_dir(dirs) {
+    tracing::warn!(
+      "no writable temp dir, SQLite keeps temp data in memory; if memory runs out, set SQLITE_TMPDIR to a writable dir"
+    );
+    db.pragma_update(None, "temp_store", "MEMORY")?;
+  }
+
   migrate(&db)?;
   Ok(db)
 }
@@ -1601,13 +1622,19 @@ mod tests {
     TrafficDaily { timestamp: timestamp.to_string(), count, uniques }
   }
 
-  #[tokio::test]
-  async fn keeps_temp_tables_in_memory() -> Res {
-    let db = test_db("temp-store").await?;
-    let conn = db.db.lock().unwrap();
-    let temp_store: i32 = conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?;
-    assert_eq!(temp_store, 2); // 2 = MEMORY
-    Ok(())
+  #[test]
+  fn finds_a_writable_temp_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ro = std::env::temp_dir().join(format!("ghstats-ro-{}", std::process::id()));
+    std::fs::create_dir_all(&ro).unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    assert!(!has_writable_dir(["/nonexistent".into(), ro.clone()]));
+    assert!(has_writable_dir([ro.clone(), std::env::temp_dir()]));
+
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir(&ro).unwrap();
   }
 
   #[tokio::test]
