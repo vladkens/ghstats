@@ -1,3 +1,17 @@
+## v0.12.2 – 2026-12-17
+
+### Fixes
+
+- Fixed every page and the API failing with "disk I/O error" on a read-only root filesystem, as in Kubernetes: with no writable temp folder, ghstats now keeps SQLite's temporary data in memory and logs a warning on start (#57)
+
+### Improvements
+
+- Unexpected errors on a page or an API call are now logged with their cause (#57)
+
+**Full Changelog**: https://github.com/vladkens/ghstats/compare/v0.12.1...v0.12.2
+
+---
+
 ## v0.12.1 – 2026-11-30
 
 ### Fixes
