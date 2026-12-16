@@ -22,6 +22,7 @@ impl axum::response::IntoResponse for AppError {
     match self.0.downcast_ref::<axum::http::StatusCode>() {
       Some(code) => (*code, self.0.to_string()).into_response(),
       None => {
+        tracing::error!("request failed: {:?}", self.0);
         let code = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
         (code, format!("Something went wrong: {}", self.0)).into_response()
       }

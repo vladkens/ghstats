@@ -201,8 +201,31 @@ fn migrate(db: &Connection) -> Res {
   Ok(())
 }
 
+// https://sqlite.org/tempfiles.html#temporary_file_storage_locations
+fn has_writable_dir(dirs: impl IntoIterator<Item = std::path::PathBuf>) -> bool {
+  let nanos =
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+  let name = format!(".ghstats-{}-{}", std::process::id(), nanos.as_nanos());
+  dirs.into_iter().filter(|x| x.is_dir()).any(|x| {
+    let path = x.join(&name);
+    let ok = std::fs::File::create_new(&path).is_ok();
+    let _ = std::fs::remove_file(&path);
+    ok
+  })
+}
+
 pub async fn get_db(db_path: &str) -> Res<Connection> {
   let db = Connection::open(db_path)?;
+
+  let envs = ["SQLITE_TMPDIR", "TMPDIR"].into_iter().filter_map(std::env::var_os);
+  let dirs = envs.map(Into::into).chain(["/var/tmp", "/usr/tmp", "/tmp", "."].map(Into::into));
+  if !has_writable_dir(dirs) {
+    tracing::warn!(
+      "no writable temp dir, SQLite keeps temp data in memory; if memory runs out, set SQLITE_TMPDIR to a writable dir"
+    );
+    db.pragma_update(None, "temp_store", "MEMORY")?;
+  }
+
   migrate(&db)?;
   Ok(db)
 }
@@ -1597,6 +1620,17 @@ mod tests {
 
   fn daily(timestamp: &str, count: u32, uniques: u32) -> TrafficDaily {
     TrafficDaily { timestamp: timestamp.to_string(), count, uniques }
+  }
+
+  #[test]
+  fn finds_a_writable_temp_dir() {
+    let file = std::env::temp_dir().join(format!("ghstats-not-a-dir-{}", std::process::id()));
+    std::fs::write(&file, "").unwrap();
+
+    assert!(!has_writable_dir(["/nonexistent".into(), file.clone()]));
+    assert!(has_writable_dir([file.clone(), std::env::temp_dir()]));
+
+    std::fs::remove_file(&file).unwrap();
   }
 
   #[tokio::test]
