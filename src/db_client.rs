@@ -1624,17 +1624,13 @@ mod tests {
 
   #[test]
   fn finds_a_writable_temp_dir() {
-    use std::os::unix::fs::PermissionsExt;
+    let file = std::env::temp_dir().join(format!("ghstats-not-a-dir-{}", std::process::id()));
+    std::fs::write(&file, "").unwrap();
 
-    let ro = std::env::temp_dir().join(format!("ghstats-ro-{}", std::process::id()));
-    std::fs::create_dir_all(&ro).unwrap();
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    assert!(!has_writable_dir(["/nonexistent".into(), file.clone()]));
+    assert!(has_writable_dir([file.clone(), std::env::temp_dir()]));
 
-    assert!(!has_writable_dir(["/nonexistent".into(), ro.clone()]));
-    assert!(has_writable_dir([ro.clone(), std::env::temp_dir()]));
-
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::remove_dir(&ro).unwrap();
+    std::fs::remove_file(&file).unwrap();
   }
 
   #[tokio::test]
