@@ -203,6 +203,8 @@ fn migrate(db: &Connection) -> Res {
 
 pub async fn get_db(db_path: &str) -> Res<Connection> {
   let db = Connection::open(db_path)?;
+  // a read-only root fs (k8s, systemd) has no temp dir: SQLite fails with "disk I/O error"
+  db.pragma_update(None, "temp_store", "MEMORY")?;
   migrate(&db)?;
   Ok(db)
 }
@@ -1597,6 +1599,15 @@ mod tests {
 
   fn daily(timestamp: &str, count: u32, uniques: u32) -> TrafficDaily {
     TrafficDaily { timestamp: timestamp.to_string(), count, uniques }
+  }
+
+  #[tokio::test]
+  async fn keeps_temp_tables_in_memory() -> Res {
+    let db = test_db("temp-store").await?;
+    let conn = db.db.lock().unwrap();
+    let temp_store: i32 = conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?;
+    assert_eq!(temp_store, 2); // 2 = MEMORY
+    Ok(())
   }
 
   #[tokio::test]
