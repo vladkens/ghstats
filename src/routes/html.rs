@@ -699,6 +699,25 @@ fn traffic_card(title: &str, canvas_id: &str) -> Markup {
   )
 }
 
+/// Running totals since the first collected day; the period is shaded on it
+fn cumulative_card(title: &str, canvas_id: &str) -> Markup {
+  html!(
+    section class="card" {
+      div class="card-t" {
+        h2 { "Cumulative " (title.to_lowercase()) }
+        div class="legend" {
+          span { i class="sw total" {} "Total" }
+          span { i class="sw unique" {} abbr title=(UNIQUE_TIP) { "Unique" } }
+          span class="gap-key" hidden { i class="sw hatch" {} "No data" }
+        }
+      }
+      div class="chart" {
+        canvas id=(canvas_id) role="img" aria-label=(format!("{title}: running total and unique")) {}
+      }
+    }
+  )
+}
+
 // MARK: Downloads
 
 /// Days with downloads by release: the top ones of the period, then the rest together
@@ -1177,12 +1196,15 @@ pub async fn repo_page(
     tiles.push(downloads_tile(x, p));
   }
 
-  let charts: Vec<Markup> =
-    [(has_views, "Views", "chart_views"), (has_clones, "Clones", "chart_clones")]
-      .into_iter()
-      .filter(|x| x.0)
-      .map(|x| traffic_card(x.1, x.2))
-      .collect();
+  let traffic = [(has_views, "Views", "chart_views"), (has_clones, "Clones", "chart_clones")];
+  let (charts, cumulative): (Vec<Markup>, Vec<Markup>) = traffic
+    .into_iter()
+    .filter(|(has_data, ..)| *has_data)
+    .map(|(_, title, canvas_id)| {
+      let cumulative_id = format!("{canvas_id}_cumulative");
+      (traffic_card(title, canvas_id), cumulative_card(title, &cumulative_id))
+    })
+    .unzip();
 
   let window_label = gain.as_ref().filter(|_| !stars.is_empty()).map(|x| x.label());
   let series = dl.as_ref().and_then(|x| x.series.as_ref());
@@ -1215,9 +1237,11 @@ pub async fn repo_page(
         }
       }
 
-      @if !charts.is_empty() {
-        div class=[(charts.len() > 1).then_some("grid2")] {
-          @for x in &charts { (x) }
+      @for row in [&charts, &cumulative] {
+        @if !row.is_empty() {
+          div class=[(row.len() > 1).then_some("grid2")] {
+            @for card in row { (card) }
+          }
         }
       }
 
@@ -2303,6 +2327,7 @@ mod tests {
     assert!(page.contains("<h2>Stars</h2><div class=\"value\">0</div>"), "stars of the latest row");
     assert!(page.contains("−20 in 7d"));
     assert!(!page.contains("<h2>Views</h2>") && !page.contains("<h2>Clones</h2>"));
+    assert!(!page.contains("_cumulative\""), "no cumulative charts without traffic");
     assert!(!page.contains("<h2>Downloads</h2>") && !page.contains("id=\"releases_table\""));
     assert!(page.contains("id=\"refs_table\"") && !page.contains("id=\"path_table\""));
 
@@ -2567,6 +2592,12 @@ mod tests {
       "o/b in the table"
     );
     assert!(!summary.contains(" in 7d"), "the picker has the period");
+
+    let page = get(&state, "/o/r?period=7d", None).await.unwrap().into_string();
+    let views = page.find("id=\"chart_views\"").unwrap();
+    let cumulative = page.find("id=\"chart_views_cumulative\"");
+    assert!(cumulative.is_some_and(|x| x > views), "below the traffic charts");
+    assert!(!page.contains("id=\"chart_clones"), "only the traffic the repo has");
 
     let frag = get(&state, "/?period=all", Some("repos_table")).await.unwrap().into_string();
     assert!(frag.contains("</h2><div class=\"value\">335</div><div class=\"sub\"></div>"), "views");
