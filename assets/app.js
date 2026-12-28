@@ -1,10 +1,11 @@
 (() => {
   const DAY = 864e5;
-  const dt = t => luxon.DateTime.fromMillis(t, { zone: 'utc' });
   const parse = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
-  const fd = t => dt(t).toFormat('LLL d');
-  const fdy = t => dt(t).toFormat('LLL d, yyyy');
-  const fm = t => `${dt(t).toFormat('LLL')} ’${dt(t).toFormat('yy')}`;
+  const utc = o => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...o }).format;
+  const fd = utc({ month: 'short', day: 'numeric' });
+  const fdy = utc({ month: 'short', day: 'numeric', year: 'numeric' });
+  const month = utc({ month: 'short' });
+  const fm = t => `${month(t)} ’${String(new Date(t).getUTCFullYear()).slice(2)}`;
   const n = v => Math.round(v).toLocaleString('en-US');
   const compact = v =>
     v >= 1e6
@@ -12,7 +13,6 @@
       : v >= 1e3
         ? (v / 1e3).toFixed(v >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'K'
         : String(v);
-  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
   // MARK: Buckets
 
@@ -104,177 +104,151 @@
     return out;
   };
 
-  // MARK: Plugins
-
-  const hatch = color => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 6;
-    const g = c.getContext('2d');
-    g.strokeStyle = color;
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(0, 6);
-    g.lineTo(6, 0);
-    g.moveTo(-1, 1);
-    g.lineTo(1, -1);
-    g.moveTo(5, 7);
-    g.lineTo(7, 5);
-    g.stroke();
-    return g.createPattern(c, 'repeat');
-  };
-
-  let theme = {};
-  const readTheme = () => ({
-    font: css('--font-ui'),
-    rowbar: css('--rowbar'),
-    muted: css('--muted'),
-    lineStrong: css('--line-strong'),
-    hatch: hatch(css('--gap-ink')),
-  });
-
-  const bandsPlugin = {
-    id: 'bands',
-    beforeDatasetsDraw(chart, _args, o) {
-      const {
-        ctx,
-        chartArea: ca,
-        scales: { x },
-      } = chart;
-      if (!o || !x) return;
-
-      const half = o.category ? Math.abs(x.getPixelForValue(1) - x.getPixelForValue(0)) / 2 : 0;
-      ctx.save();
-      ctx.font = `500 11px ${theme.font}`;
-
-      for (const w of o.windows || []) {
-        const x0 = Math.max(ca.left, x.getPixelForValue(w.from));
-        const x1 = Math.min(ca.right, x.getPixelForValue(w.to));
-        ctx.fillStyle = theme.rowbar;
-        ctx.fillRect(x0, ca.top, x1 - x0, ca.bottom - ca.top);
-        ctx.fillStyle = theme.muted;
-        ctx.textAlign = 'right';
-        const inside = ctx.measureText(w.label).width + 16 < x1 - x0;
-        ctx.fillText(w.label, inside ? x1 - 8 : x0 - 6, ca.bottom - 8);
-      }
-
-      for (const [a, b] of o.gaps || []) {
-        const x0 = Math.max(ca.left, x.getPixelForValue(a) - half);
-        const x1 = Math.min(ca.right, x.getPixelForValue(b) + half);
-        if (x1 <= x0) continue;
-
-        ctx.fillStyle = theme.hatch;
-        ctx.fillRect(x0, ca.top, x1 - x0, ca.bottom - ca.top);
-      }
-
-      ctx.restore();
-    },
-  };
-
-  const crosshair = {
-    id: 'crosshair',
-    afterDatasetsDraw(chart) {
-      const active = chart.tooltip?.getActiveElements?.() || [];
-      if (!active.length) return;
-
-      const { ctx, chartArea: ca } = chart;
-      const x = active[0].element.x;
-      ctx.save();
-      ctx.strokeStyle = theme.lineStrong;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, ca.top);
-      ctx.lineTo(x, ca.bottom);
-      ctx.stroke();
-      ctx.restore();
-    },
-  };
-
-  const baseOpts = () => {
-    const muted = css('--muted');
-    const font = css('--font-ui');
-    const tick = { color: muted, font: { family: font, size: 11 } };
-    return {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          backgroundColor: css('--card'),
-          borderColor: css('--line-strong'),
-          borderWidth: 1,
-          titleColor: css('--head'),
-          bodyColor: css('--ink'),
-          footerColor: muted,
-          titleFont: { family: font, weight: '600', size: 12 },
-          bodyFont: { family: font, size: 12 },
-          footerFont: { family: font, size: 11, weight: '400' },
-          padding: 8,
-          boxWidth: 9,
-          boxHeight: 9,
-          boxPadding: 4,
-          cornerRadius: 4,
-        },
-      },
-      scales: {
-        x: {
-          grid: { display: false },
-          border: { color: css('--line-strong') },
-          ticks: { ...tick, maxRotation: 0, autoSkipPadding: 14 },
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: css('--line') },
-          border: { display: false },
-          ticks: { ...tick, maxTicksLimit: 5, precision: 0, callback: v => compact(v) },
-        },
-      },
-    };
-  };
-
   // MARK: Charts
+
+  // swiftplot is an ES module and app.js a classic script: it is imported with the first chart
+  let lib = null;
+  const swiftplot = () => (lib ??= import(document.getElementById('swiftplot').href));
+
+  const theme = {
+    text: 'var(--muted)',
+    muted: 'var(--line-strong)',
+    grid: 'var(--line)',
+    surface: 'var(--card)',
+    border: 'var(--line-strong)',
+  };
+
+  // counts: whole steps, about four of them, the top of the axis on a tick
+  const yAxis = (sp, max) => {
+    const raw = Math.max(1, max / 4);
+    const p = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map(k => k * p).find(x => x >= raw);
+    return sp.ticked({ domain: [0, 'nice'], label: '', format: compact }, { step });
+  };
+
+  const div = (parent, cls, text) => {
+    const el = parent.appendChild(document.createElement('div'));
+    el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+  };
+
+  // the hatch over days without data, the period's label and the tooltip are the page's own nodes in the
+  // chart's overlay: tip(x) gives { x, y?, title, rows: [{ color, text }], notes } for the x under the pointer
+  const chart = (sp, el, { gaps, label, tip, ...opts }) => {
+    let layout = null;
+    let ui = null;
+
+    const place = () => {
+      if (!ui || !layout?.xPx) return;
+      const { xPx, margin: m, width, height } = layout;
+      gaps.forEach(([a, b], i) => {
+        const x0 = Math.max(m.left, xPx(a));
+        const x1 = Math.min(width - m.right, xPx(b));
+        Object.assign(ui.gaps[i].style, {
+          left: `${x0}px`,
+          width: `${Math.max(0, x1 - x0)}px`,
+          top: `${m.top}px`,
+          height: `${height - m.top - m.bottom}px`,
+        });
+      });
+
+      // inside the period's band at its bottom right, or left of it when the band is too narrow
+      if (label) {
+        const x0 = Math.max(m.left, xPx(label.x1));
+        const x1 = Math.min(width - m.right, xPx(label.x2));
+        const { offsetWidth: w, offsetHeight: h } = ui.label;
+        const right = w + 16 < x1 - x0 ? x1 - 8 : x0 - 6;
+        Object.assign(ui.label.style, { left: `${right - w}px`, top: `${height - m.bottom - 6 - h}px` });
+      }
+    };
+
+    const hover = h => {
+      if (!ui) return;
+      const at = h && layout?.xValue && tip(layout.xValue(h.px));
+      ui.cross.hidden = ui.box.hidden = ui.dot.hidden = !at;
+      if (!at) return;
+
+      const { xPx, yPx, margin: m, width, height } = layout;
+      const x = xPx(at.x);
+      Object.assign(ui.cross.style, { left: `${x}px`, top: `${m.top}px`, height: `${height - m.top - m.bottom}px` });
+      ui.dot.hidden = at.y == null;
+      if (at.y != null) Object.assign(ui.dot.style, { left: `${x}px`, top: `${yPx(at.y)}px` });
+
+      ui.box.replaceChildren();
+      div(ui.box, 'title', at.title);
+      for (const r of at.rows) {
+        const sw = document.createElement('i');
+        sw.style.background = r.color;
+        div(ui.box, 'row', r.text).prepend(sw);
+      }
+      for (const x of at.notes) div(ui.box, 'note', x);
+
+      const { offsetWidth: w, offsetHeight: bh } = ui.box;
+      const left = x + 12 + w <= width - m.right || x - 12 - w < 0 ? x + 12 : x - 12 - w;
+      const top = Math.min(Math.max(0, h.py - bh / 2), height - bh);
+      Object.assign(ui.box.style, { left: `${left}px`, top: `${top}px` });
+    };
+
+    const c = sp.plot(el, {
+      ...opts,
+      theme,
+      use: [
+        sp.onLayout(l => {
+          layout = l;
+          place();
+        }),
+        sp.onHover(hover),
+      ],
+    });
+
+    const ov = c.overlay;
+    ui = {
+      gaps: gaps.map(() => div(ov, 'gap-band')),
+      label: label && div(ov, 'chart-label', label.text),
+      cross: div(ov, 'chart-cross'),
+      dot: div(ov, 'chart-dot'),
+      box: div(ov, 'chart-tip'),
+    };
+    ui.cross.hidden = ui.dot.hidden = ui.box.hidden = true;
+    place();
+    return c;
+  };
 
   let charts = [];
 
-  // grouped: false draws unique inside total instead of next to it
-  const trafficChart = (id, D, ti, ui) => {
+  // unique is drawn inside total
+  const trafficChart = (sp, id, title, D, ti, ui) => {
     const el = document.getElementById(id);
     if (!el) return;
 
     const { kind, list } = buckets(D.daily, D.period);
     const today = parse(D.today);
-    const o = baseOpts();
-    o.plugins.bands = { category: true, gaps: gapRanges(list) };
-    o.plugins.tooltip.itemSort = (a, b) => b.datasetIndex - a.datasetIndex;
-    o.plugins.tooltip.callbacks = {
-      title: it => bucketTitle(list[it[0].dataIndex], kind, today),
-      label: it => ` ${it.dataset.label}: ${it.raw == null ? 'no data' : n(it.raw)}`,
-      footer: it => bucketNotes(list[it[0].dataIndex], kind, today),
-    };
+    const col = f => Float64Array.from(list, b => (b.gap ? NaN : f(b.s)));
+    const [x1, x2] = sp.bands(list.length);
+    const series = [
+      { label: 'Total', color: 'var(--traffic-tint)', y: col(s => s[ti]) },
+      { label: 'Unique', color: 'var(--traffic)', y: col(s => Math.min(s[ui], s[ti])) },
+    ];
 
-    const bar = {
-      grouped: false,
-      borderRadius: { topLeft: 3, topRight: 3 },
-      borderSkipped: 'start',
-      maxBarThickness: 24,
-      categoryPercentage: 0.86,
-      barPercentage: 0.92,
-    };
-
-    const data = col => list.map(b => (b.gap ? null : col === ui ? Math.min(b.s[ui], b.s[ti]) : b.s[col]));
     charts.push(
-      new Chart(el, {
-        type: 'bar',
-        data: {
-          labels: list.map(b => bucketLabel(b, kind)),
-          datasets: [
-            { ...bar, label: 'Unique', data: data(ui), backgroundColor: css('--traffic'), order: 0 },
-            { ...bar, label: 'Total', data: data(ti), backgroundColor: css('--traffic-tint'), order: 1 },
-          ],
+      chart(sp, el, {
+        x: sp.band({ label: '', categories: list.map(b => bucketLabel(b, kind)) }),
+        y: yAxis(sp, Math.max(0, ...series[0].y.filter(v => v > 0))),
+        marks: series.map(s => sp.bar({ ...s, x1, x2, radius: 3, maxWidth: 24 })),
+        description: `${title}: total and unique`,
+        gaps: gapRanges(list).map(([a, b]) => [a - 0.5, b + 0.5]),
+        tip: v => {
+          const i = Math.round(v);
+          const b = list[i];
+          if (!b) return null;
+          return {
+            x: i,
+            title: bucketTitle(b, kind, today),
+            rows: series.map(s => ({ color: s.color, text: `${s.label}: ${b.gap ? 'no data' : n(s.y[i])}` })),
+            notes: bucketNotes(b, kind, today),
+          };
         },
-        options: o,
-        plugins: [bandsPlugin, crosshair],
       }),
     );
 
@@ -283,39 +257,38 @@
   };
 
   // stacked by release: the top ones of the period, then the rest together
-  const downloadsChart = (id, D) => {
+  const downloadsChart = (sp, id, D) => {
     const el = document.getElementById(id);
     if (!el || !D.downloads) return;
 
     const { kind, list } = buckets(D.downloads, D.period);
     const today = parse(D.today);
-    const o = baseOpts();
-    o.scales.x.stacked = true;
-    o.scales.y.stacked = true;
-    o.plugins.bands = { category: true, gaps: gapRanges(list) };
-    o.plugins.tooltip.filter = it => it.raw > 0;
-    o.plugins.tooltip.callbacks = {
-      title: it => bucketTitle(list[it[0].dataIndex], kind, today),
-      label: it => ` ${it.dataset.label}: ${n(it.raw)}`,
-      footer: it => [`Total: ${n(it.reduce((s, x) => s + x.raw, 0))}`, ...bucketNotes(list[it[0].dataIndex], kind, today)],
-    };
+    const x = Float64Array.from(list, (_, i) => i);
+    const series = D.downloads.labels.map((label, j) => ({
+      label,
+      color: `var(--s${j + 1})`,
+      y: Float64Array.from(list, b => (b.gap ? NaN : b.s[j])),
+    }));
 
     charts.push(
-      new Chart(el, {
-        type: 'bar',
-        data: {
-          labels: list.map(b => bucketLabel(b, kind)),
-          datasets: D.downloads.labels.map((label, i) => ({
-            label,
-            data: list.map(b => (b.gap ? null : b.s[i])),
-            backgroundColor: css(`--s${i + 1}`),
-            maxBarThickness: 24,
-            categoryPercentage: 0.86,
-            barPercentage: 0.92,
-          })),
+      chart(sp, el, {
+        x: sp.band({ label: '', categories: list.map(b => bucketLabel(b, kind)) }),
+        y: yAxis(sp, Math.max(0, ...list.map((b, i) => series.reduce((sum, s) => sum + (s.y[i] || 0), 0)))),
+        marks: series.map(s => sp.bar({ ...s, x, stack: 'releases', maxWidth: 24 })),
+        description: 'Downloads by release',
+        gaps: gapRanges(list).map(([a, b]) => [a - 0.5, b + 0.5]),
+        tip: v => {
+          const i = Math.round(v);
+          const b = list[i];
+          if (!b) return null;
+          const shown = series.filter(s => s.y[i] > 0);
+          return {
+            x: i,
+            title: bucketTitle(b, kind, today),
+            rows: shown.map(s => ({ color: s.color, text: `${s.label}: ${n(s.y[i])}` })),
+            notes: [`Total: ${n(shown.reduce((sum, s) => sum + s.y[i], 0))}`, ...bucketNotes(b, kind, today)],
+          };
         },
-        options: o,
-        plugins: [bandsPlugin, crosshair],
       }),
     );
 
@@ -327,7 +300,7 @@
     if (max - min < 100 * DAY) {
       const out = [];
       const step = max - min < 40 * DAY ? 7 : 14;
-      for (let t = max; t >= min; t -= step * DAY) out.unshift({ value: t });
+      for (let t = max; t >= min; t -= step * DAY) out.unshift(t);
       return out;
     }
 
@@ -338,7 +311,7 @@
     let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
     while (t <= max) {
       const m = new Date(t).getUTCMonth();
-      if (m % step === 0) out.push({ value: t });
+      if (m % step === 0) out.push(t);
       t = Date.UTC(new Date(t).getUTCFullYear(), m + 1, 1);
     }
 
@@ -368,81 +341,66 @@
     return { pts, gaps };
   };
 
-  const starsChart = (id, D) => {
+  const starsChart = (sp, id, D) => {
     const el = document.getElementById(id);
     if (!el || !D.stars.length) return;
 
     const { pts, gaps } = starsPoints(D);
+    const known = pts.filter(p => p.y != null);
     const today = parse(D.today);
     const min = pts[0].x;
     const max = Math.max(today, min + DAY);
-    const last = pts.length - 1;
-    const wide = el.parentElement.clientWidth > 600;
+    const wide = el.clientWidth > 600;
     const from = D.period > 0 ? today - D.period * DAY : null;
+    const end = pts.at(-1);
 
-    const o = baseOpts();
-    o.scales.x = {
-      ...o.scales.x,
-      type: 'time',
-      adapters: { date: { zone: 'utc' } },
-      min,
-      max,
-      afterBuildTicks: s => {
-        s.ticks = monthTicks(min, max, wide);
-      },
-      ticks: { ...o.scales.x.ticks, autoSkip: false, callback: v => (max - min < 100 * DAY ? fd(v) : fm(v)) },
-    };
+    const x = Float64Array.from(pts, p => p.x);
+    const y = Float64Array.from(pts, p => p.y ?? NaN);
+    const label = from != null && from > min ? { x1: from, x2: today, text: D.window_label } : null;
+    const format = v => (max - min < 100 * DAY ? fd(v) : fm(v));
 
-    const windows = from != null && from > min ? [{ from, to: today, label: D.window_label }] : [];
-    o.plugins.bands = { gaps, windows };
-    o.plugins.tooltip.callbacks = { title: it => fdy(it[0].raw.x), label: it => ` Stars: ${n(it.raw.y)}` };
-    o.plugins.tooltip.filter = it => it.raw.y != null;
-
-    const c = css('--stars');
     charts.push(
-      new Chart(el, {
-        type: 'line',
-        data: {
-          datasets: [
-            {
-              data: pts,
-              parsing: false,
-              spanGaps: false,
-              borderColor: c,
-              borderWidth: 2,
-              tension: 0,
-              fill: 'origin',
-              backgroundColor: c + '22',
-              pointRadius: ctx => (ctx.dataIndex === last ? 4 : 0),
-              pointHoverRadius: 4,
-              pointBackgroundColor: c,
-              pointBorderColor: css('--card'),
-              pointBorderWidth: 2,
-            },
-          ],
+      chart(sp, el, {
+        x: sp.ticked(sp.time({ label: '', domain: [min, max], format }), monthTicks(min, max, wide)),
+        y: yAxis(sp, Math.max(...known.map(p => p.y))),
+        marks: [
+          ...(label ? [sp.zone({ x1: from, x2: today, color: 'var(--rowbar)', alpha: 1 })] : []),
+          sp.line({ x, y, color: 'var(--stars)', width: 2, fill: sp.gradient(0.13, 0.13), label: 'Stars' }),
+          sp.dots({ x: [end.x], y: [end.y], r: [6], color: 'var(--card)' }),
+          sp.dots({ x: [end.x], y: [end.y], r: [4], color: 'var(--stars)' }),
+        ],
+        description: 'Stars over time',
+        gaps,
+        label,
+        tip: v => {
+          const p = known.reduce((a, b) => (Math.abs(b.x - v) < Math.abs(a.x - v) ? b : a));
+          return {
+            x: p.x,
+            y: p.y,
+            title: fdy(p.x),
+            rows: [{ color: 'var(--stars)', text: `Stars: ${n(p.y)}` }],
+            notes: [],
+          };
         },
-        options: o,
-        plugins: [bandsPlugin, crosshair],
       }),
     );
   };
 
   let current = null;
 
-  const render = () => {
+  const render = async () => {
+    const sp = await swiftplot();
     charts.forEach(x => x.destroy());
     charts = [];
     if (!current) return;
 
-    theme = readTheme();
-    Chart.defaults.font.family = theme.font;
     if (current.daily.start) {
-      trafficChart('chart_views', current, 2, 3);
-      trafficChart('chart_clones', current, 0, 1);
+      trafficChart(sp, 'chart_views', 'Views', current, 2, 3);
+      trafficChart(sp, 'chart_clones', 'Clones', current, 0, 1);
     }
 
-    starsChart('chart_stars', current);
-    downloadsChart('chart_downloads', current);
+    starsChart(sp, 'chart_stars', current);
+    downloadsChart(sp, 'chart_downloads', current);
   };
 
   window.renderRepo = data => {

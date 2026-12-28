@@ -244,12 +244,10 @@ fn layout(state: &Arc<AppState>, title: Option<&str>, left: Markup, inner: Marku
         title { (title) }
 
         link rel="icon" type="image/svg+xml" href=(PreEscaped(favicon)) {}
-        script src=(vendor_url("chart.umd.js")) {}
-        script src=(vendor_url("luxon.min.js")) {}
-        script src=(vendor_url("chartjs-adapter-luxon.umd.min.js")) {}
+        // an ES module: app.js imports it from this link's href for the first chart
+        link id="swiftplot" rel="modulepreload" href=(vendor_url("swiftplot.js"));
         script src=(vendor_url("htmx.min.js")) {}
-        // settling style/width/height after a swap would wipe the sizes Chart.js set on canvases
-        script { "htmx.config.historyCacheSize = 0; htmx.config.attributesToSettle = ['class'];" }
+        script { "htmx.config.historyCacheSize = 0;" }
         script { (PreEscaped(include_str!("../../assets/app.js"))) }
         style { (PreEscaped(include_str!("../../assets/app.css"))) }
       }
@@ -647,7 +645,7 @@ fn stars_chart_card(gaps: bool) -> Markup {
           div class="legend" { span { i class="sw hatch" {} "No data" } }
         }
       }
-      div class="chart" { canvas id="chart_stars" role="img" aria-label="Stars over time" {} }
+      div class="chart" id="chart_stars" {}
     }
   )
 }
@@ -681,7 +679,7 @@ fn stars_tile(stars: i64, gain: Option<StarsGain>, change: Option<Change>, p: Pe
   tile("Stars", stars, sub, change.map(|x| x.tile(p)))
 }
 
-fn traffic_card(title: &str, canvas_id: &str) -> Markup {
+fn traffic_card(title: &str, chart_id: &str) -> Markup {
   html!(
     section class="card" {
       div class="card-t" {
@@ -692,9 +690,7 @@ fn traffic_card(title: &str, canvas_id: &str) -> Markup {
           span class="gap-key" hidden { i class="sw hatch" {} "No data" }
         }
       }
-      div class="chart" {
-        canvas id=(canvas_id) role="img" aria-label=(format!("{title}: total and unique")) {}
-      }
+      div class="chart" id=(chart_id) {}
     }
   )
 }
@@ -840,7 +836,7 @@ fn downloads_card(series: &DownloadsSeries) -> Markup {
           span class="gap-key" hidden { i class="sw hatch" {} "No data" }
         }
       }
-      div class="chart" { canvas id="chart_downloads" role="img" aria-label="Downloads by release" {} }
+      div class="chart" id="chart_downloads" {}
     }
   )
 }
