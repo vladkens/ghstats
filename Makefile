@@ -1,4 +1,4 @@
-.PHONY: prepare check test build update
+.PHONY: prepare check test test-fmt-debug-none build update
 
 prepare:
 	cargo +nightly fmt
