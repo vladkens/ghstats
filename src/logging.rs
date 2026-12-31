@@ -221,7 +221,7 @@ impl<'writer> FormatFields<'writer> for LogfmtFields {
     let mut serializer = Serializer::new(&mut writer);
     let mut visitor = Visitor::new(&mut serializer);
     fields.record(&mut visitor);
-    Ok(())
+    visitor.state
   }
 }
 
