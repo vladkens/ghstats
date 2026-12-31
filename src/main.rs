@@ -16,6 +16,7 @@ mod db_client;
 mod filter;
 mod gh_client;
 mod helpers;
+mod logging;
 mod routes;
 mod state;
 mod types;
@@ -146,7 +147,7 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 #[tokio::main]
 async fn main() -> Res {
   dotenvy::dotenv().ok();
-  utils::init_logger();
+  logging::init_logger();
 
   let brand = format!("{} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
   tracing::info!("{}", brand);
