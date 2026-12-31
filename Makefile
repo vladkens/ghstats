@@ -13,6 +13,9 @@ check:
 test:
 	cargo test --locked
 
+test-fmt-debug-none:
+	RUSTFLAGS="-Zfmt-debug=none" cargo +nightly test --locked
+
 build:
 	cargo build --release --locked
 	ls -lh target/release/$(shell basename $(CURDIR))

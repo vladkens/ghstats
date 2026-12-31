@@ -25,6 +25,7 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component rustfmt
       - run: make check
       - run: make test
+      - run: make test-fmt-debug-none
       # Musl binaries for the Docker image, so docker never compiles; built on every push and PR to check the release build.
       - uses: vladkens/actions/rust-build@v1
         with:
