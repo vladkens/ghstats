@@ -1,4 +1,4 @@
-.PHONY: prepare check test build update
+.PHONY: prepare check test test-fmt-debug-none build update
 
 prepare:
 	cargo +nightly fmt
@@ -12,6 +12,9 @@ check:
 
 test:
 	cargo test --locked
+
+test-fmt-debug-none:
+	RUSTFLAGS="-Zfmt-debug=none" cargo +nightly test --locked
 
 build:
 	cargo build --release --locked

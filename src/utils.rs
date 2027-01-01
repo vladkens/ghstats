@@ -1,26 +1,4 @@
 use tokio::signal;
-use tracing::{Dispatch, Level, dispatcher};
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::{EnvFilter, Registry};
-
-pub fn init_logger() {
-  let logfmt = tracing_logfmt::builder()
-    .with_target(false)
-    .with_span_name(false)
-    .with_span_path(false)
-    .with_ansi_color(false);
-
-  let subscriber = Registry::default()
-    .with(
-      EnvFilter::builder()
-        .with_default_directive(Level::INFO.into())
-        .from_env_lossy()
-        .add_directive("tokio_cron_scheduler=warn".parse().unwrap()),
-    )
-    .with(logfmt.layer());
-
-  dispatcher::set_global_default(Dispatch::new(subscriber)).expect("failed to set global logger");
-}
 
 // https://github.com/tokio-rs/axum/discussions/1894
 pub async fn shutdown_signal() {
